@@ -1,0 +1,31 @@
+name = "kamal-store-r2"
+main = "src/index.ts"
+compatibility_date = "2026-10-18"
+account_id = "aad43aa6d404e0e5733b37c23f81a555"
+workers_dev = true
+
+# The R2 bucket this worker reads from and writes to. The binding name
+# (BUCKET) is how the code refers to it; bucket_name is the real bucket.
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "kamal-store"
+
+# Rate limiting for the password endpoint only. These never bother the single
+# admin (the limits are far above any real burst of uploads) but they shut down
+# anyone hammering /api/auth to guess the password or burn resources.
+# Limits are per Cloudflare location; period must be 10 or 60 seconds.
+[[ratelimits]]
+name = "AUTH_IP_LIMITER"
+namespace_id = "2201"
+
+  [ratelimits.simple]
+  limit = 60
+  period = 60
+
+[[ratelimits]]
+name = "AUTH_GLOBAL_LIMITER"
+namespace_id = "2202"
+
+  [ratelimits.simple]
+  limit = 300
+  period = 60

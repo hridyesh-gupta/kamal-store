@@ -1,0 +1,7 @@
+# Throwaway files that briefly hold generated secrets while they are set on
+# the worker. They are deleted right after, but never commit them.
+.r2pw
+.r2ts
+
+node_modules/
+.wrangler/

@@ -60,3 +60,4 @@ gcp-*.json
 
 # database dumps (contain customer data — never commit)
 /backups
+.neon
