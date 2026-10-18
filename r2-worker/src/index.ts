@@ -72,6 +72,14 @@ function b64urlToBytes(str: string): Uint8Array {
   return out;
 }
 
+// Web Crypto wants its byte inputs backed by a plain ArrayBuffer. Recent
+// TypeScript types the output of TextEncoder (and our base64 decode) as
+// possibly SharedArrayBuffer-backed, which Web Crypto's types reject. Copying
+// into a fresh array hands Web Crypto exactly the shape it expects.
+function cryptoInput(data: Uint8Array) {
+  return new Uint8Array(data);
+}
+
 // ---- password check (constant time, no length leak) ------------------------
 
 // Hash both sides to a fixed 32 bytes first, then compare every byte. Hashing
@@ -80,8 +88,8 @@ function b64urlToBytes(str: string): Uint8Array {
 async function passwordMatches(given: string, expected: string): Promise<boolean> {
   const enc = new TextEncoder();
   const [ga, gb] = await Promise.all([
-    crypto.subtle.digest("SHA-256", enc.encode(given)),
-    crypto.subtle.digest("SHA-256", enc.encode(expected)),
+    crypto.subtle.digest("SHA-256", cryptoInput(enc.encode(given))),
+    crypto.subtle.digest("SHA-256", cryptoInput(enc.encode(expected))),
   ]);
   const a = new Uint8Array(ga);
   const b = new Uint8Array(gb);
@@ -95,7 +103,7 @@ async function passwordMatches(given: string, expected: string): Promise<boolean
 async function hmacKey(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(secret),
+    cryptoInput(new TextEncoder().encode(secret)),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"]
@@ -109,7 +117,7 @@ async function createToken(secret: string): Promise<string> {
   const payloadB64 = bytesToB64url(new TextEncoder().encode(JSON.stringify(payload)));
   const key = await hmacKey(secret);
   const sig = new Uint8Array(
-    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadB64))
+    await crypto.subtle.sign("HMAC", key, cryptoInput(new TextEncoder().encode(payloadB64)))
   );
   return `${payloadB64}.${bytesToB64url(sig)}`;
 }
@@ -131,8 +139,8 @@ async function tokenIsValid(token: string, secret: string): Promise<boolean> {
   const signatureOk = await crypto.subtle.verify(
     "HMAC",
     key,
-    sig,
-    new TextEncoder().encode(payloadB64)
+    cryptoInput(sig),
+    cryptoInput(new TextEncoder().encode(payloadB64))
   );
   if (!signatureOk) return false;
 
