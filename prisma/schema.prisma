@@ -1,0 +1,649 @@
+// Creator store schema.
+// SQLite for local dev; switch `provider` to "postgresql" for production
+// (models below avoid SQLite-only assumptions so the migration is clean).
+//
+// Money is stored as integer MINOR units (paise for INR, cents for USD) to
+// avoid floating-point rounding. Enum-like fields are stored as String because
+// SQLite has no native enums; allowed values are documented inline and mirrored
+// by TypeScript unions in src/lib/constants.ts.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// A sellable digital product. `sellerId` is present from day one (constant
+/// "admin" for now) so multi-seller support is an additive change later.
+model Product {
+  id          String  @id @default(cuid())
+  sellerId    String  @default("admin")
+  slug        String  @unique
+  name        String
+  summary     String  @default("") // one-line pitch shown on cards
+  description String  @default("") // rich text / markdown for the detail page
+  published   Boolean @default(false)
+
+  // Hidden from the admin's active product list without being deleted. Kept as
+  // a flag rather than a DELETE so orders, reviews and sales history survive -
+  // deleting a product tears those down with it, which is irreversible.
+  //
+  // Archiving always unpublishes (see setArchived). That invariant is what
+  // keeps hidden products off the storefront: every public query already
+  // filters on published, so none of them need to know about this field.
+  archived    Boolean @default(false)
+
+  // Pricing (minor units). Dual currency for the hybrid checkout.
+  //
+  // NULL means "not priced in this currency" and is deliberately different
+  // from 0, which means free. A product priced in only one currency is shown
+  // and charged in that currency to everyone, instead of reading as free to
+  // every visitor whose currency was left blank. See resolvePrice in
+  // src/lib/money.ts.
+  priceInr Int? // paise
+  priceUsd Int? // cents
+
+  // Pay-what-you-want: buyer may pay >= min. When enabled, price* acts as the
+  // suggested/minimum amount.
+  payWhatYouWant Boolean @default(false)
+  minPriceInr    Int     @default(0)
+  minPriceUsd    Int     @default(0)
+
+  // Presentation
+  coverImageUrl String @default("")
+  accentColor   String @default("#FF90E8") // per-product accent, Gumroad style
+  // Price-flag / ribbon color on the store card. Blank falls back to accentColor.
+  flagColor     String @default("")
+
+  // Optional storefront grouping. Products in the same section render under a
+  // shared heading on the store landing page. Null = ungrouped.
+  sectionId String?
+  // Slot within that section (ascending). Set by the Library layout editor;
+  // ties fall back to newest-first, which is how the store ordered before.
+  position  Int      @default(0)
+  section   Section? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+
+  // Rating display overrides. Real ratings are aggregated from Review rows;
+  // when overrideRatings is true, the storefront shows the override numbers
+  // instead. Lets the admin set the average/count shown per product.
+  overrideRatings       Boolean @default(false)
+  overrideRatingAverage Float   @default(0)
+  overrideRatingCount   Int     @default(0)
+
+  // Sales-count display override (Gumroad shows "1,234 sales"). Null = show real.
+  overrideSalesCount Int?
+
+  // A bundle sells like any product — its own page, price and checkout — but
+  // delivers other products instead of files of its own. What it contains is
+  // `bundleItems`. Set when the product is created and never changed after:
+  // turning a product that has buyers into a bundle, or back, would change
+  // what those buyers bought.
+  isBundle Boolean @default(false)
+
+  images      ProductImage[]
+  files       ProductFile[]
+  // The products this bundle contains (only used when isBundle).
+  bundleItems BundleProduct[] @relation("BundleItems")
+  // The bundles this product is part of.
+  inBundles   BundleProduct[] @relation("BundledProduct")
+  orders      Order[]
+  reviews     Review[]
+  // Upsells where THIS product is the trigger (buyer viewing/buying it).
+  upsells     Upsell[]       @relation("UpsellTrigger")
+  // Upsells where THIS product is the thing being offered.
+  offeredIn   Upsell[]       @relation("UpsellOffer")
+  discounts   DiscountCode[]
+  visits      Visit[]
+  emailEvents EmailEvent[]
+
+  // Set the first time a launch email is sent for this product, so the admin
+  // can see it's been announced. Sending is always manual and per-recipient
+  // dedupe lives on EmailEvent.
+  announcedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sellerId])
+  @@index([published])
+  @@index([archived])
+  @@index([sectionId])
+}
+
+/// A named storefront grouping shown as a subheading on the store landing page
+/// (e.g. "Build Your Business"). The admin creates and orders these; products
+/// reference one optionally. `position` controls display order (ascending).
+model Section {
+  id        String    @id @default(cuid())
+  title     String
+  position  Int       @default(0)
+  products  Product[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([position])
+}
+
+/// Gallery images for a product (cover is separate on Product).
+model ProductImage {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  url       String
+  position  Int     @default(0)
+
+  @@index([productId])
+}
+
+/// A deliverable file. Stored in object storage (R2/S3); `storageKey` is the
+/// object key we sign for download. `url` may hold a public preview URL.
+model ProductFile {
+  id         String  @id @default(cuid())
+  productId  String
+  product    Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  name       String
+  storageKey String  @default("")
+  url        String  @default("")
+  sizeBytes  Int     @default(0)
+  position   Int     @default(0)
+
+  @@index([productId])
+}
+
+/// One product inside a bundle. `position` is the order the bundle lists its
+/// products in, on its own page and on the buyer's purchase page. A bundle
+/// cannot contain another bundle; that rule is enforced where bundles are saved.
+model BundleProduct {
+  id        String  @id @default(cuid())
+  bundleId  String
+  bundle    Product @relation("BundleItems", fields: [bundleId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation("BundledProduct", fields: [productId], references: [id], onDelete: Cascade)
+  position  Int     @default(0)
+
+  @@unique([bundleId, productId])
+  @@index([productId])
+}
+
+/// A customer. Distinct from sellers/admin. Email is unique so repeat buyers
+/// resolve to one buyer record.
+model Buyer {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String   @default("")
+  // Contact number captured at checkout. Blank when the buyer skipped our
+  // optional field and the gateway didn't report one either.
+  phone     String   @default("")
+  // ISO 3166-1 alpha-2 code chosen at checkout, where it is a required field.
+  // Blank on buyers who checked out before it was asked for.
+  country   String   @default("")
+  // Buyers are not subscribers, so the mailing-list unsubscribe does not cover
+  // them. This is their own "stop emailing me", honoured by every recovery
+  // send. The token powers a one-click link in an email, where there is no
+  // login to authenticate against.
+  emailOptOut Boolean @default(false)
+  optOutToken String  @unique @default(cuid())
+  createdAt DateTime @default(now())
+
+  orders      Order[]
+  reviews     Review[]
+}
+
+/// A purchase. One Order == one product purchased. Upsell purchases are their
+/// own Order rows linked back via `parentOrderId`.
+model Order {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  buyerId   String
+  buyer     Buyer   @relation(fields: [buyerId], references: [id])
+
+  // Payment. provider: "razorpay" | "dodo" | "mock"
+  provider          String @default("mock")
+  providerOrderId   String @default("")
+  providerPaymentId String @default("")
+  // How the buyer paid, as Razorpay reported it when the order settled
+  // ("UPI", "Card", "Netbanking", "Wallet", ...). Blank for free and mock
+  // orders, and for orders paid before this was recorded.
+  paymentMethod     String @default("")
+
+  amount   Int // minor units actually charged (post-discount)
+  currency String // "INR" | "USD"
+  // status: "created" | "paid" | "failed" | "refunded"
+  status   String @default("created")
+
+  discountCodeId String?
+  discountCode   DiscountCode? @relation(fields: [discountCodeId], references: [id])
+
+  // Where the sale came from: "direct", "upsell", "cross_sell" or
+  // "order_bump". Snapshotted rather than read back through `offer`, so
+  // deleting an offer never rewrites what the reports say about last month.
+  source               String  @default("direct")
+  // The offer that brought it in, while that offer still exists: the card the
+  // buyer followed, or the bump they ticked. Null on a direct sale.
+  offerId              String?
+  offer                Upsell? @relation("OrderSource", fields: [offerId], references: [id], onDelete: SetNull)
+  // What that offer took off, as charged. Kept here because an offer's
+  // percentage can be edited afterwards, and the receipt cannot change.
+  offerDiscountPercent Int     @default(0)
+
+  // Upsell linkage
+  isUpsell      Boolean @default(false)
+  parentOrderId String?
+  parentOrder   Order?  @relation("OrderUpsells", fields: [parentOrderId], references: [id])
+  childOrders   Order[] @relation("OrderUpsells")
+
+  // The buyer ticked "email me about new products" at checkout. Acted on at
+  // fulfilment, so an abandoned payment never subscribes anyone.
+  subscribeOptIn Boolean @default(false)
+
+  // For an order of a bundle: the products it contained when the order was
+  // placed. Delivery reads this rather than the bundle's current contents, so
+  // editing a bundle later never takes anything away from its past buyers.
+  bundleProductIds String[] @default([])
+
+  licenseKey     String          @default("")
+  downloadTokens DownloadToken[]
+  emailEvents    EmailEvent[]
+
+  createdAt DateTime  @default(now())
+  paidAt    DateTime?
+
+  @@index([productId])
+  @@index([buyerId])
+  @@index([status])
+  @@index([provider])
+  @@index([source])
+  @@index([offerId])
+}
+
+/// Grants a buyer access to an order's files. Long-lived by default (Gumroad's
+/// permanent-access model); optional expiry/limit for time-boxed products.
+model DownloadToken {
+  id            String    @id @default(cuid())
+  orderId       String
+  order         Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  token         String    @unique @default(cuid())
+  downloadCount Int       @default(0)
+  maxDownloads  Int? // null = unlimited
+  expiresAt     DateTime? // null = never
+  createdAt     DateTime  @default(now())
+
+  events DownloadEvent[]
+
+  @@index([orderId])
+}
+
+/// One row per file actually fetched from a buyer's access link, so the admin
+/// can see *when* and *what* was downloaded rather than only a running total
+/// (`DownloadToken.downloadCount` still holds that total). External links are
+/// logged too: they're served through the same counted redirect.
+/// `kind`: "file" (hosted download) | "link" (external link opened).
+/// `fileId`/`fileName` are snapshots, not relations — editing a product
+/// replaces its ProductFile rows, and past download history must survive that.
+model DownloadEvent {
+  id        String        @id @default(cuid())
+  tokenId   String
+  token     DownloadToken @relation(fields: [tokenId], references: [id], onDelete: Cascade)
+  fileId    String        @default("")
+  fileName  String        @default("")
+  kind      String        @default("file")
+  createdAt DateTime      @default(now())
+
+  @@index([tokenId])
+  @@index([createdAt])
+}
+
+/// Discount / coupon code. `type`: "percent" | "fixed". For fixed, `amount` is
+/// in minor units and `currency` says which. Null productId = applies storewide.
+model DiscountCode {
+  id             String    @id @default(cuid())
+  code           String    @unique
+  type           String    @default("percent")
+  percent        Int       @default(0) // when type = percent (0-100)
+  amount         Int       @default(0) // when type = fixed (minor units)
+  currency       String    @default("INR")
+  productId      String?
+  product        Product?  @relation(fields: [productId], references: [id], onDelete: SetNull)
+  maxRedemptions Int? // null = unlimited
+  timesRedeemed  Int       @default(0)
+  active         Boolean   @default(true)
+  expiresAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  orders Order[]
+}
+
+/// A product review. Real reviews are tied to a buyer/order. The admin can also
+/// create reviews (isAdminManaged = true) with an arbitrary authorName, and can
+/// edit or unpublish any review. Per-product aggregate rating overrides live on
+/// Product (overrideRatings/overrideRatingAverage/overrideRatingCount).
+model Review {
+  id         String  @id @default(cuid())
+  productId  String
+  product    Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  buyerId    String?
+  buyer      Buyer?  @relation(fields: [buyerId], references: [id], onDelete: SetNull)
+  orderId    String?
+  authorName String  @default("Anonymous")
+  rating     Int // 1..5
+  comment    String  @default("")
+
+  /// Optional reviewer picture shown beside the name on the product page.
+  /// Blank falls back to a monogram circle, so this never has to be filled in.
+  avatarUrl  String  @default("")
+  /// Shows the "verified" tick next to the name. Set by the admin rather than
+  /// derived from orderId: imported and manually-added reviews are real
+  /// purchases too, they just didn't come through this store's checkout.
+  verified   Boolean @default(false)
+
+  published      Boolean @default(true)
+  isAdminManaged Boolean @default(false)
+  // Featured reviews sort to the top of the product page.
+  featured       Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([productId])
+  @@index([published])
+}
+
+/// An offer surfaced around a trigger product.
+/// type: "upsell"      -> a bundle that includes the trigger product
+///       "cross_sell"  -> a related product
+///       "order_bump"  -> checkbox add-on at checkout
+/// Upsells and cross-sells appear on the trigger product's page, its
+/// checkout, the purchase page once it is paid for, or any mix of the three:
+/// see onProductPage, onCheckoutPage and onPurchasePage.
+model Upsell {
+  id             String  @id @default(cuid())
+  productId      String // trigger product
+  product        Product @relation("UpsellTrigger", fields: [productId], references: [id], onDelete: Cascade)
+  offerProductId String // product being offered
+  offerProduct   Product @relation("UpsellOffer", fields: [offerProductId], references: [id], onDelete: Cascade)
+
+  type            String  @default("upsell")
+  title           String  @default("")
+  description     String  @default("")
+  discountPercent Int     @default(0) // optional incentive on the offered product
+  active          Boolean @default(true)
+  position        Int     @default(0)
+
+  // Where an upsell or cross-sell is shown; the admin requires at least one.
+  // Order bumps ignore all three, as they only ever appear inside checkout.
+  onProductPage  Boolean @default(false)
+  onPurchasePage Boolean @default(false)
+  // Under the order summary on the trigger product's checkout.
+  onCheckoutPage Boolean @default(false)
+
+  /// The orders this offer brought in, for its own conversion count.
+  orders Order[] @relation("OrderSource")
+
+  createdAt DateTime @default(now())
+
+  @@index([productId])
+}
+
+/// A page/product view for analytics. `visitorId` is an anonymous cookie id so
+/// we can distinguish views from unique visitors. Sales/revenue are derived
+/// from Order rows, not stored here.
+model Visit {
+  id        String   @id @default(cuid())
+  productId String?
+  product   Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  path      String
+  visitorId String
+  referrer  String   @default("")
+  country   String   @default("")
+  userAgent String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([productId])
+  @@index([visitorId])
+  @@index([createdAt])
+}
+
+/// A mailing-list subscriber captured from the storefront header. Single
+/// opt-in: a welcome email goes out on subscribe. `unsubscribedAt` set means
+/// they're excluded from future sends; `unsubscribeToken` powers one-click
+/// unsubscribe links.
+model Subscriber {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  name             String    @default("")
+  unsubscribedAt   DateTime?
+  unsubscribeToken String    @unique @default(cuid())
+  createdAt        DateTime  @default(now())
+
+  emailEvents EmailEvent[]
+
+  @@index([unsubscribedAt])
+}
+
+/// One record per email actually sent, for two purposes:
+///   1. Per-product dedupe — a launch email is sent to a subscriber at most
+///      once (enforced by the [productId, subscriberId] unique constraint).
+///   2. Daily-cap accounting — sends are counted by `sentAt` to keep the store
+///      under its self-imposed 95/day limit (below Resend's 100/day cap).
+/// `kind`: "welcome" | "receipt" | "launch". Only launch rows carry a
+/// productId + subscriberId pair; receipts carry neither, just the address.
+/// Every send goes through sendEmail/sendBatch, which write these rows, so the
+/// daily cap can never be undercounted by a caller that forgets to log.
+model EmailEvent {
+  id           String      @id @default(cuid())
+  // The recipient address is always recorded so every send is countable.
+  email        String      @default("")
+  // Nullable: receipts go to buyers, who need not be on the mailing list.
+  subscriberId String?
+  subscriber   Subscriber? @relation(fields: [subscriberId], references: [id], onDelete: Cascade)
+  productId    String?
+  product      Product?    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  // Set for anything sent about one order (recovery, retry, resend). This is
+  // what makes "never email the same person twice about the same thing" real
+  // for buyers: the launch dedupe keys on subscriberId, which is always null
+  // for a buyer, so it silently protected nobody.
+  orderId      String?
+  order        Order?      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  kind         String      @default("launch")
+  // "sent" = really went out and counts against the daily cap.
+  // "preview" = dry run decided to send it but did not. Never counted.
+  status       String      @default("sent")
+  resendId     String      @default("")
+  sentAt       DateTime    @default(now())
+
+  @@unique([productId, subscriberId])
+  @@unique([orderId, kind])
+  @@index([sentAt])
+  @@index([subscriberId])
+  @@index([orderId])
+}
+
+/// A saved "what-if" dashboard scenario for the editable Dashboard 2. Holds a
+/// full snapshot of dashboard figures the admin types in, so they can visualize
+/// the dashboard with arbitrary numbers in any currency. `data` is the whole
+/// editable payload (stats, chart series, top products, activity) as JSON.
+model DashboardScenario {
+  id        String   @id @default(cuid())
+  name      String
+  currency  String   @default("USD")
+  data      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([updatedAt])
+}
+
+/// The wording of one kind of email, editable in admin so a wording change
+/// never needs a deploy. `key` is what code asks for; the defaults live in
+/// `src/lib/email-templates.ts` and are copied in on first use, so "reset to
+/// default" always has something to go back to.
+model EmailTemplate {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  name      String
+  subject   String
+  bodyHtml  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// One automation rule: whether it runs, how long it waits, and what happened
+/// last time. Rows are seeded from code defaults on first read, so the store
+/// works before anyone opens the Workflows screen. Every number a person might
+/// want to change lives here rather than in code.
+model WorkflowRule {
+  key          String    @id
+  enabled      Boolean   @default(true)
+  /// How long after the trigger before this rule acts on an order.
+  delayMinutes Int       @default(60)
+  /// Which EmailTemplate to send. Blank for rules that send nothing.
+  templateKey  String    @default("")
+  lastRunAt    DateTime?
+  lastRunNote  String    @default("")
+  updatedAt    DateTime  @updatedAt
+}
+
+/// Single-row store configuration (id is always "singleton").
+model Settings {
+  id            String @id @default("singleton")
+  storeName     String @default("My Store")
+  tagline       String @default("")
+  bio           String @default("")
+  logoUrl       String @default("") // wordmark shown in the header instead of the name
+  avatarUrl     String @default("")
+  coverUrl      String @default("")
+  twitter       String @default("")
+  instagram     String @default("")
+  website       String @default("")
+  // Which social handle shows in the header; the rest show in the footer.
+  // One of: "twitter" | "instagram" | "website".
+  primarySocial String @default("twitter")
+
+  // Contact details surfaced on the Contact/legal pages (editable in admin).
+  contactEmail   String @default("")
+  contactPhone   String @default("")
+  contactAddress String @default("")
+  // currencyMode: "auto" (geo) | "inr" | "usd"
+  currencyMode   String @default("auto")
+
+  // Automation. Off and in dry run to begin with, deliberately: the first time
+  // these rules run they email real customers with the store's name on it, so
+  // the safe default is to decide-and-record rather than decide-and-send.
+  // `autoEmailsDailyCap` is automation's slice of the DAILY_CAP budget, so a
+  // bad day of abandoned carts can never eat the quota reserved for a launch.
+  autoEmailsEnabled  Boolean   @default(false)
+  autoEmailsDryRun   Boolean   @default(true)
+  autoEmailsDailyCap Int       @default(40)
+  /// Last time the scheduler actually called us. Blank means the timer has
+  /// never run, which is the difference between "quiet" and "silently broken".
+  cronLastSeenAt     DateTime?
+  /// Last time Razorpay's webhook reached us with a signature that checked
+  /// out. A webhook that silently stops arriving is how a paid order goes
+  /// undelivered, and nothing else notices.
+  lastWebhookAt      DateTime?
+
+  // Optional social-proof line shown next to the store name in the header
+  // (e.g. "★ 4.8 from 77 verified reviews across 8 products"). All three are
+  // admin-editable display values, independent of real Review aggregates.
+  // headerRating is a string so "4.8" renders exactly as typed; blank hides
+  // the whole line.
+  headerRating       String @default("")
+  headerReviewCount  Int    @default(0)
+  headerProductCount Int    @default(0)
+
+  // Editable heading + subtitle shown at the top of the admin dashboard.
+  dashboardGreeting String @default("Good morning")
+  dashboardSubtitle String @default("Here's what's happening with your business.")
+
+  // Gumroad's "top creator" trophy, shown next to the store name on a product
+  // page. Purely a display flag the admin turns on for themselves.
+  topCreator Boolean @default(false)
+
+  // Light/dark theme, chosen independently for each surface. Stored here
+  // rather than only in localStorage so the server renders the right colors on
+  // the first paint instead of flashing the wrong ones.
+  // Each is "light" | "dark".
+  adminTheme String @default("light")
+  storeTheme String @default("dark")
+
+  /// Ordered hero images for the store landing page, as a JSON array of public
+  /// URLs. A JSON column rather than a table because Settings is a singleton
+  /// and the admin uploader already round-trips an ordered array; there is no
+  /// second row to join against.
+  heroImages String @default("[]")
+
+  updatedAt DateTime @updatedAt
+}
+
+/// One row per admin sign-in attempt, successful or not. Without this there is
+/// no record of who got into the admin panel, from where, or when — so a
+/// compromise could neither be noticed nor reconstructed. Shown on the Login
+/// sessions screen; nothing else reads it.
+model AdminLogin {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  success   Boolean
+
+  /// How far the attempt got, so a wrong password and a wrong 2FA code are
+  /// distinguishable in the log. One of:
+  /// "password" | "password+totp" | "totp" | "rate-limited".
+  stage     String   @default("password")
+
+  /// Best-effort, from X-Forwarded-For. Blank when it could not be determined.
+  ip        String   @default("")
+  userAgent String   @default("")
+
+  @@index([createdAt])
+}
+
+/// One row per signed-in device. Sessions are stored rather than being a
+/// self-contained signed token so that an individual one can be revoked: with
+/// a stateless token there is nothing to delete, and the only way to end a
+/// session early is to change the password for every device at once.
+///
+/// The cookie carries "<id>.<secret>"; only a SHA-256 of the secret is stored,
+/// so a database leak does not hand over live sessions.
+model AdminSession {
+  id         String    @id @default(cuid())
+  tokenHash  String
+
+  /// HMAC of the admin password, keyed by SESSION_SECRET, captured when the
+  /// session was created. Checked on every request so that changing either
+  /// value invalidates every existing session at once — which is what someone
+  /// changing their password after a suspected leak expects to happen. It is
+  /// an HMAC rather than a password hash so a database leak cannot be cracked
+  /// back into the password.
+  authFingerprint String @default("")
+  createdAt  DateTime  @default(now())
+  /// Throttled to one write every few minutes — this is "was this device
+  /// active recently", not a request log.
+  lastSeenAt DateTime  @default(now())
+  expiresAt  DateTime
+  /// Set instead of deleting the row, so a revoked device stays visible in the
+  /// list long enough to be recognised.
+  revokedAt  DateTime?
+
+  ip        String @default("")
+  userAgent String @default("")
+
+  @@index([expiresAt])
+}
+
+/// Single-row TOTP enrolment for the one admin account.
+///
+/// `secretEnc` is the base32 seed sealed with SESSION_SECRET (see secret-box),
+/// so it is not usable from a database leak alone. `confirmedAt` stays null
+/// until a first correct code proves the authenticator actually scanned it —
+/// an unconfirmed row is never enforced at login, which is what stops a failed
+/// enrolment from locking the admin out.
+model AdminTotp {
+  id          String    @id @default("singleton")
+  secretEnc   String
+  confirmedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}

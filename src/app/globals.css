@@ -1,0 +1,471 @@
+@import "tailwindcss";
+
+/* ------------------------------------------------------------------ */
+/* Gumroad-style design tokens                                         */
+/* Flat "brutalist": cream canvas, solid black borders, hard offset    */
+/* shadows (no blur), bright accent chips.                             */
+/* ------------------------------------------------------------------ */
+@theme {
+  --color-background: #f4f4f0;
+  --color-foreground: #000000;
+
+  --color-pink: #ff90e8;
+  --color-pink-dark: #ff4dd8;
+  --color-yellow: #ffc900;
+  --color-purple: #90a8ed;
+  --color-green: #23a094;
+  --color-orange: #ff7051;
+  --color-red: #dc341e;
+  --color-muted: #6b6b6b;
+  --color-card: #ffffff;
+
+  --font-sans: var(--font-mabry), ui-sans-serif, system-ui, sans-serif;
+
+  /* Hard, blur-less shadows are the signature. */
+  --shadow-hard: 4px 4px 0 0 #000000;
+  --shadow-hard-sm: 2px 2px 0 0 #000000;
+  --shadow-hard-lg: 6px 6px 0 0 #000000;
+
+  --radius-gum: 4px;
+}
+
+:root {
+  --background: var(--color-background);
+  --foreground: var(--color-foreground);
+}
+
+/* The page ground. This rule is unlayered, so it outranks any Tailwind
+   utility trying to set the same properties on <body> — which is why the
+   theme is read here rather than from a class on the element. The admin
+   shell paints its own --admin-bg over the top. */
+body {
+  background: var(--store-bg, var(--color-background));
+  color: var(--store-fg, var(--color-foreground));
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Signature bordered surface. Uses a variable so the admin dark theme can
+   soften it; defaults to solid black everywhere else. */
+@utility gum-border {
+  border: 1px solid var(--gum-border-color, #000000);
+}
+
+/* ------------------------------------------------------------------ */
+/* Storefront theming (dark default + light toggle)                    */
+/* Every storefront surface reads these --store-* tokens instead of     */
+/* hard-coded colors, so one attribute on <body> flips the whole shop.  */
+/* The admin panel has its own --admin-* set and is unaffected.         */
+/*                                                                      */
+/* The opacity ladder (fg -> soft -> mute -> faint) exists because the   */
+/* old markup leaned on `text-white/70`-style alphas, which can't invert */
+/* for a light theme: 70% white on black reads as muted, 70% black on    */
+/* cream reads as muted too, but `white/70` on cream is invisible.       */
+/* ------------------------------------------------------------------ */
+.store-root,
+.store-root[data-theme="dark"] {
+  --store-bg: #0e0e0e;
+  --store-panel: #0e0e0e;
+  --store-fg: #ffffff;
+  --store-fg-soft: rgba(255, 255, 255, 0.78);
+  --store-fg-mute: rgba(255, 255, 255, 0.55);
+  --store-fg-faint: rgba(255, 255, 255, 0.4);
+  --store-line: #ffffff;
+  --store-line-soft: rgba(255, 255, 255, 0.3);
+  --store-line-faint: rgba(255, 255, 255, 0.15);
+  --store-hover: rgba(255, 255, 255, 0.1);
+  --store-shade: rgba(255, 255, 255, 0.08);
+  --store-logo-filter: invert(1);
+}
+.store-root[data-theme="light"] {
+  /* Neutral, not cream. The old #f4f4f0 carried a green-yellow cast that read
+     as dingy next to the reference, which sits on a plain near-white. */
+  --store-bg: #f7f7f7;
+  --store-panel: #ffffff;
+  --store-fg: #000000;
+  --store-fg-soft: rgba(0, 0, 0, 0.78);
+  --store-fg-mute: rgba(0, 0, 0, 0.55);
+  --store-fg-faint: rgba(0, 0, 0, 0.42);
+  --store-line: #000000;
+  --store-line-soft: rgba(0, 0, 0, 0.28);
+  --store-line-faint: rgba(0, 0, 0, 0.14);
+  --store-hover: rgba(0, 0, 0, 0.06);
+  --store-shade: rgba(0, 0, 0, 0.05);
+  --store-logo-filter: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin dashboard theming (light default + dark toggle)               */
+/* The soft, reference-style dashboard shell reads these --admin-*      */
+/* tokens; dark mode also flips the core gum tokens so the existing     */
+/* gum-styled admin pages adapt. Scoped to .admin-root so the           */
+/* storefront (which uses hard-coded dark colors) is never affected.    */
+/* ------------------------------------------------------------------ */
+:root,
+.admin-root {
+  --admin-bg: #f4f4f0;
+  --admin-panel: #ffffff;
+  --admin-elev: #ffffff;
+  --admin-text: #1a1a1a;
+  --admin-muted: #6b6b6b;
+  --admin-border: #e6e6e0;
+  --admin-hover: #f2f2ee;
+  --gum-border-color: #000000;
+}
+.admin-root[data-theme="dark"] {
+  --admin-bg: #161618;
+  --admin-panel: #202023;
+  --admin-elev: #26262a;
+  --admin-text: #f2f2f2;
+  --admin-muted: #9a9aa0;
+  --admin-border: #313135;
+  --admin-hover: #2a2a2e;
+  --logo-filter: invert(1);
+  /* Flip core gum tokens so existing admin pages follow the dark theme. */
+  --color-background: #161618;
+  --color-card: #202023;
+  --color-foreground: #f2f2f2;
+  --color-muted: #9a9aa0;
+  --gum-border-color: #313135;
+  --shadow-hard: 4px 4px 0 0 rgba(0, 0, 0, 0.55);
+  --shadow-hard-sm: 2px 2px 0 0 rgba(0, 0, 0, 0.55);
+  --shadow-hard-lg: 6px 6px 0 0 rgba(0, 0, 0, 0.55);
+}
+
+/* A pressable element with a hard shadow that "presses in" on hover. */
+@utility gum-press {
+  border: 1px solid #000000;
+  box-shadow: var(--shadow-hard);
+  transition:
+    transform 0.1s ease,
+    box-shadow 0.1s ease;
+}
+@utility gum-press-hover {
+  transform: translate(2px, 2px);
+  box-shadow: var(--shadow-hard-sm);
+}
+
+/* Links inherit text color by default. Kept in @layer base so Tailwind utility
+   classes (text-black, text-white, …) still override it on anchors. */
+@layer base {
+  a {
+    color: inherit;
+  }
+}
+
+/* Gumroad "flag/ribbon" price tag: right edge notched inward to a point. */
+@utility price-flag {
+  clip-path: polygon(0 0, 100% 0, calc(100% - 9px) 50%, 100% 100%, 0 100%);
+}
+
+/* Typographic styling for the legal/policy pages. Follows the store theme.
+   The padding matches the product page's blocks (px-5 / sm:px-6), since the
+   text sits inside the same kind of bordered card. */
+.legal-prose {
+  color: var(--store-fg-soft);
+  line-height: 1.7;
+  padding: 1.25rem 1.25rem 1.75rem;
+}
+.legal-prose h1 {
+  color: var(--store-fg);
+  font-size: 1.875rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+/* The "Last updated" line closes the title block. Its rule runs edge to edge
+   of the card, cancelling the card's side padding. */
+.legal-prose .updated {
+  color: var(--store-fg-mute);
+  font-size: 0.875rem;
+  margin-top: 0.25rem;
+  margin-inline: -1.25rem;
+  margin-bottom: 1.25rem;
+  padding-inline: 1.25rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--store-line);
+}
+@media (min-width: 40rem) {
+  .legal-prose {
+    padding: 1.5rem 1.5rem 2rem;
+  }
+  .legal-prose .updated {
+    margin-inline: -1.5rem;
+    margin-bottom: 1.5rem;
+    padding-inline: 1.5rem;
+    padding-bottom: 1.5rem;
+  }
+}
+.legal-prose h2 {
+  color: var(--store-fg);
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin-top: 2rem;
+  margin-bottom: 0.25rem;
+}
+.legal-prose p {
+  margin-top: 0.75rem;
+}
+.legal-prose ul {
+  margin-top: 0.75rem;
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+.legal-prose li {
+  margin-top: 0.35rem;
+}
+.legal-prose a {
+  color: var(--store-fg);
+  text-decoration: underline;
+}
+.legal-prose strong {
+  color: var(--store-fg);
+}
+
+/* ------------------------------------------------------------------ */
+/* Rich text                                                           */
+/* Two skins over the same markup: `.admin-rich-text` is what the       */
+/* editor surface looks like while you type, `.store-prose` is how the  */
+/* saved HTML renders on the storefront. Both style the tag set that    */
+/* sanitizeRichText allows through and nothing else.                    */
+/* ------------------------------------------------------------------ */
+.admin-rich-text:empty::before {
+  content: attr(data-placeholder);
+  color: var(--admin-muted);
+  pointer-events: none;
+}
+/* h1 and h4 aren't on the toolbar but arrive by paste, and the storefront
+   styles them, so the editor has to show them as headings too. */
+.admin-rich-text h1 {
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin: 0.85rem 0 0.3rem;
+}
+.admin-rich-text h2 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  margin: 0.75rem 0 0.25rem;
+}
+.admin-rich-text h3 {
+  font-size: 1rem;
+  font-weight: 700;
+  margin: 0.65rem 0 0.25rem;
+}
+.admin-rich-text h4 {
+  font-size: 0.95rem;
+  font-weight: 700;
+  margin: 0.6rem 0 0.25rem;
+}
+.admin-rich-text hr {
+  border: 0;
+  border-top: 1px solid var(--admin-border);
+  margin: 0.75rem 0;
+}
+.admin-rich-text code {
+  background: var(--admin-hover);
+  border-radius: 3px;
+  font-size: 0.9em;
+  padding: 0.1em 0.3em;
+}
+.admin-rich-text pre {
+  background: var(--admin-hover);
+  border-radius: 6px;
+  margin: 0.5rem 0;
+  overflow-x: auto;
+  padding: 0.6rem 0.75rem;
+}
+.admin-rich-text pre code {
+  background: none;
+  padding: 0;
+}
+.admin-rich-text p {
+  margin: 0.4rem 0;
+}
+.admin-rich-text ul,
+.admin-rich-text ol {
+  margin: 0.4rem 0;
+  padding-left: 1.35rem;
+}
+.admin-rich-text ul {
+  list-style: disc;
+}
+.admin-rich-text ol {
+  list-style: decimal;
+}
+.admin-rich-text blockquote {
+  border-left: 3px solid var(--admin-border);
+  margin: 0.5rem 0;
+  padding-left: 0.75rem;
+  color: var(--admin-muted);
+}
+.admin-rich-text a {
+  color: #c026a0;
+  text-decoration: underline;
+}
+
+.store-prose {
+  color: var(--store-fg-soft);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.store-prose > :first-child {
+  margin-top: 0;
+}
+.store-prose > :last-child {
+  margin-bottom: 0;
+}
+.store-prose h1,
+.store-prose h2,
+.store-prose h3,
+.store-prose h4 {
+  color: var(--store-fg);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  margin: 1.6rem 0 0.5rem;
+}
+.store-prose h1 {
+  font-size: 1.5rem;
+}
+.store-prose h2 {
+  font-size: 1.25rem;
+}
+.store-prose h3 {
+  font-size: 1.05rem;
+}
+.store-prose h4 {
+  font-size: 1rem;
+}
+.store-prose p {
+  margin: 0.85rem 0;
+}
+.store-prose ul,
+.store-prose ol {
+  margin: 0.85rem 0;
+  padding-left: 1.35rem;
+}
+.store-prose ul {
+  list-style: disc;
+}
+.store-prose ol {
+  list-style: decimal;
+}
+.store-prose li {
+  margin: 0.3rem 0;
+}
+.store-prose strong,
+.store-prose b {
+  color: var(--store-fg);
+  font-weight: 700;
+}
+.store-prose a {
+  color: var(--store-fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.store-prose a:hover {
+  opacity: 0.75;
+}
+.store-prose blockquote {
+  border-left: 3px solid var(--store-line-soft);
+  margin: 1rem 0;
+  padding-left: 1rem;
+  color: var(--store-fg-mute);
+}
+.store-prose hr {
+  border: 0;
+  border-top: 1px solid var(--store-line-faint);
+  margin: 1.5rem 0;
+}
+.store-prose code {
+  background: var(--store-shade);
+  border-radius: 3px;
+  font-size: 0.9em;
+  padding: 0.1em 0.35em;
+}
+.store-prose pre {
+  background: var(--store-shade);
+  border: 1px solid var(--store-line-faint);
+  margin: 1rem 0;
+  overflow-x: auto;
+  padding: 0.85rem 1rem;
+}
+.store-prose pre code {
+  background: none;
+  padding: 0;
+}
+
+/* Mobile "Read more" clamp for the product description. A class rather than an
+   inline max-height so the desktop rule below can actually lift it. */
+.store-desc-clamp {
+  max-height: 340px;
+  overflow: hidden;
+}
+@media (min-width: 1024px) {
+  .store-desc-clamp {
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin status chips (Badge). The light palette is dark text on a      */
+/* translucent tint, which vanishes on a dark panel, so each colour     */
+/* carries its own pair of tokens and the dark theme lightens the text. */
+/* ------------------------------------------------------------------ */
+:root,
+.admin-root {
+  --badge-pink-bg: rgba(255, 144, 232, 0.2);
+  --badge-pink-fg: #c026a0;
+  --badge-yellow-bg: rgba(255, 201, 0, 0.25);
+  --badge-yellow-fg: #8a6d00;
+  --badge-purple-bg: rgba(144, 168, 237, 0.25);
+  --badge-purple-fg: #3f57a6;
+  --badge-green-bg: rgba(31, 157, 85, 0.15);
+  --badge-green-fg: #1f9d55;
+  --badge-white-bg: var(--admin-hover);
+  --badge-white-fg: var(--admin-muted);
+}
+.admin-root[data-theme="dark"] {
+  --badge-pink-bg: rgba(255, 144, 232, 0.18);
+  --badge-pink-fg: #ffa8ef;
+  --badge-yellow-bg: rgba(255, 201, 0, 0.18);
+  --badge-yellow-fg: #ffd44f;
+  --badge-purple-bg: rgba(144, 168, 237, 0.22);
+  --badge-purple-fg: #b6c4f8;
+  --badge-green-bg: rgba(31, 157, 85, 0.25);
+  --badge-green-fg: #5fd694;
+  --badge-white-bg: rgba(255, 255, 255, 0.1);
+  --badge-white-fg: #d5d5da;
+}
+
+/* Native controls (select popups, scrollbars, date pickers) follow the theme
+   they sit in. Without this a <select> on the dark storefront opens a white
+   popup and paints its options in the page's white text. */
+.store-root,
+.store-root[data-theme="dark"] {
+  color-scheme: dark;
+}
+.store-root[data-theme="light"] {
+  color-scheme: light;
+}
+.admin-root {
+  color-scheme: light;
+}
+.admin-root[data-theme="dark"] {
+  color-scheme: dark;
+}
+/* The document's own scheme, which is what a <select> popup is painted from:
+   without this the country list opened as white text on a white popup. The
+   admin rules come last so an admin screen inside the storefront body wins. */
+html:has(.store-root[data-theme="light"]) {
+  color-scheme: light;
+}
+html:has(.store-root[data-theme="dark"]),
+html:has(.store-root:not([data-theme="light"])) {
+  color-scheme: dark;
+}
+html:has(.admin-root[data-theme="light"]) {
+  color-scheme: light;
+}
+html:has(.admin-root[data-theme="dark"]) {
+  color-scheme: dark;
+}
